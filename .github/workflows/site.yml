@@ -1,8 +1,7 @@
-name: Générer le site des offices
+name: Générer le site des offices et le publier sur Cloudflare
 
 # Pré-calcule les offices (latin, rubriques de 1960) pour les jours autour d'aujourd'hui et garde le résultat comme artefact.
-# ScoutHub fait la même génération au moment de son déploiement (type « perl » dans son apps.txt) : ce workflow sert à vérifier
-# que la génération fonctionne après chaque changement, et chaque jour.
+# Le résultat est poussé sur la branche « cloudflare » que Cloudflare Workers Builds déploie (un Worker « divinum », servi par l'intranet).
 on:
   push:
     branches: [main]
@@ -29,6 +28,51 @@ jobs:
         run: du -sh site; ls site | head
       - uses: actions/upload-artifact@v4
         with:
-          name: site-offices
+          name: site
           path: site
-          retention-days: 3
+          retention-days: 1
+
+  # Publication sur Cloudflare : le site compilé est poussé sur la branche « cloudflare » (sans historique) ; Cloudflare Workers Builds
+  # la déploie. Aucun secret : seul le jeton automatique de GitHub est utilisé. Fonctionne aussi pour un dépôt privé.
+  publier:
+    needs: generer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: pub/site
+      - name: Pousser sur la branche cloudflare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd pub
+          cat > wrangler.jsonc <<'EOF'
+          {
+            // Worker de l'outil « divinum » (un Worker par outil). Les fichiers du site sont servis par Cloudflare (Workers Static Assets) ;
+            // l'intranet les relaie sous /DivinumOfficium/ par une liaison de service : ce Worker n'a pas d'adresse publique.
+            // Déploiement : Cloudflare Workers Builds (connexion au dépôt) sur la branche « cloudflare » (produite par .github/workflows/cloudflare.yml), commande de déploiement « npx wrangler deploy », pas de commande de build.
+            "name": "divinum",
+            "main": "index.js",
+            "compatibility_date": "2026-10-01",
+            "workers_dev": false,
+            "preview_urls": false,
+            "assets": { "directory": "./site", "binding": "ASSETS" },
+            "observability": { "enabled": true }
+          }
+          EOF
+          cat > index.js <<'EOF'
+          // Sert uniquement les fichiers statiques du site. Joignable par la liaison de service de l'intranet seulement.
+          export default {
+            async fetch(req, env) {
+              if (req.method !== "GET" && req.method !== "HEAD") return new Response("Méthode refusée.", { status: 405 });
+              return env.ASSETS.fetch(req);
+            }
+          };
+          EOF
+          git init -q -b cloudflare
+          git add -A
+          git -c user.name="github-actions" -c user.email="actions@users.noreply.github.com" commit -qm "Site compilé (${GITHUB_SHA::8})"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" cloudflare
