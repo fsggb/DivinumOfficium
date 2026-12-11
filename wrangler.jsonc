@@ -1,0 +1,12 @@
+{
+  // Worker de l'outil « divinum » (un Worker par outil). Les fichiers du site sont servis par Cloudflare (Workers Static Assets) ;
+  // l'intranet les relaie sous /DivinumOfficium/ par une liaison de service : ce Worker n'a pas d'adresse publique.
+  // Déploiement : Cloudflare Workers Builds (connexion au dépôt) sur la branche « cloudflare » (produite par .github/workflows/cloudflare.yml), commande de déploiement « npx wrangler deploy », pas de commande de build.
+  "name": "divinum",
+  "main": "index.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./site", "binding": "ASSETS" },
+  "observability": { "enabled": true }
+}
